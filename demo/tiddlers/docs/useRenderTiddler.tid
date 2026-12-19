@@ -1,41 +1,68 @@
 title: useRenderTiddler
 type: text/vnd.tiddlywiki
 
-!! Usage example
+!! Render a template
 
-In your widget, pass your widget to the react props:
-
-```ts
-  getProps = () => {
-    ...
-
-    return { parentWidget: this };
-  };
-```
-
-And pass your widget to the children using context:
+`useRenderTiddler(title, ref, options?)` transcludes a tiddler into a React container. Pass the template title as the first argument and the data tiddler as `currentTiddler`:
 
 ```tsx
-import { IDefaultWidgetProps, ParentWidgetContext } from '$:/plugins/linonetwo/tw-react/index.js';
-
-...
-
-return (
-  <ParentWidgetContext value={props.parentWidget}>
-    <YourComponents />
-  </ParentWidgetContext>
-);
-```
-
-Finally, in a child component, you can access the parent widget using the context, and put rendered dom node to react side using react ref:
-
-```tsx
-import React, { createRef } from 'react';
+import { useRef } from 'react';
+import type { Widget } from 'tiddlywiki';
 import { useRenderTiddler } from '$:/plugins/linonetwo/tw-react/index.js';
 
-export function SideBarContent(props: { title: string }): JSX.Element {
-  const tabContentRef = createRef<HTMLDivElement>();
-  useRenderTiddler(props.title, tabContentRef);
-  return <div className="flowtiwi-sidebar-tab-content" ref={tabContentRef} />;
+function Card({ title, parentWidget }: { title: string; parentWidget: Widget }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useRenderTiddler('CardTemplate', ref, {
+    parentWidget,
+    variables: { currentTiddler: title, label: 'Preview' },
+    skip: !title,
+  });
+  return <div ref={ref} />;
 }
 ```
+
+For example, the wikitext of `CardTemplate` could be:
+
+```tid
+<<label>>: <<currentTiddler>> {{!!text}}
+```
+
+* `variables?: Record<string, string>` sets local variables for this transclusion. An inline object is fine: equal names and values preserve the widget, even in a different order.
+* `parentWidget?: Widget` overrides the nearest `ParentWidgetContext` provider. Supply one of the two when rendering.
+* `skip?: boolean` removes the transclusion while true. Keep the ref stable and use `skip` if the container is conditionally rendered.
+
+!! Using context
+
+The original two-argument call still works. Provide the widget from your React widget's props above the component that calls the hook:
+
+```tsx
+import { useRef } from 'react';
+import type { Widget } from 'tiddlywiki';
+import { ParentWidgetContext, useRenderTiddler } from '$:/plugins/linonetwo/tw-react/index.js';
+
+function SideBarContent({ title }: { title: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useRenderTiddler(title, ref);
+  return <div ref={ref} />;
+}
+
+function SideBar(props: { parentWidget: Widget; title: string }) {
+  return (
+    <ParentWidgetContext.Provider value={props.parentWidget}>
+      <SideBarContent title={props.title} />
+    </ParentWidgetContext.Provider>
+  );
+}
+```
+
+!! Refreshing live content
+
+The hook registers the transclusion in `parentWidget.children` and removes it on cleanup. The base React widget does not forward refreshes by default. In your widget subclass, forward wiki changes to the children so edits to the template or its data update the rendered content:
+
+```ts
+refresh(changedTiddlers: IChangedTiddlers) {
+  return this.refreshChildren(changedTiddlers);
+}
+```
+
+Use `refreshChildren` for content changes. Calling `refreshSelf` on the base React widget runs `execute`, which rebuilds the child list and can drop the hook's registration.
